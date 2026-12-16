@@ -530,10 +530,15 @@ mod tests {
         .concat();
         assert_eq!(switch_grant_signed_msg("id1", "c1", "1700000000"), expected);
     }
+}
 
+/// Контракт подписи heartbeat с сервером (account_api/enforcement.py::canonical_msg).
+/// Живёт вне `feature = "flutter"`: flutter-тестовая сборка требует
+/// сгенерированного `bridge_generated.rs` (flutter_rust_bridge codegen).
+#[cfg(all(test, not(any(target_os = "android", target_os = "ios"))))]
+mod billing_signature_tests {
     #[test]
-    fn test_heartbeat_signed_msg_layout() {
-        // Контракт с сервером: account_api/enforcement.py::canonical_msg.
+    fn heartbeat_signed_msg_matches_server_contract() {
         let expected: Vec<u8> = [
             &b"heartbeat\0"[..],
             b"123",
@@ -543,7 +548,10 @@ mod tests {
             b"[7,42]",
         ]
         .concat();
-        assert_eq!(super::heartbeat_signed_msg("123", "1700000000", &[7, 42]), expected);
+        assert_eq!(
+            super::heartbeat_signed_msg("123", "1700000000", &[7, 42]),
+            expected
+        );
         let empty: Vec<u8> = [
             &b"heartbeat\0"[..],
             b"123",
