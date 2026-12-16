@@ -85,6 +85,7 @@ impl InfoUploaded {
 #[cfg(not(any(target_os = "ios")))]
 #[tokio::main(flavor = "current_thread")]
 async fn start_hbbs_sync_async() {
+    use hbb_common::sodiumoxide::crypto::sign;
     let mut interval = crate::rustdesk_interval(tokio::time::interval_at(
         Instant::now() + TIME_CONN,
         TIME_CONN,
@@ -104,6 +105,10 @@ async fn start_hbbs_sync_async() {
                 if config::option2bool("stop-service", &Config::get_option("stop-service")) {
                     continue;
                 }
+                // VegaConnect: перед heartbeat убеждаемся, что публичный ключ
+                // устройства известен account-api — иначе сервер не сможет
+                // проверить подпись и лимит сессий останется выключенным.
+                register_device_pk_if_needed(&crate::ui_interface::get_api_server(), &id).await;
                 let conns = Connection::alive_conns();
                 if info_uploaded.uploaded && (url != info_uploaded.url || id != info_uploaded.id) {
                     info_uploaded.uploaded = false;
@@ -250,6 +255,17 @@ async fn start_hbbs_sync_async() {
                 let outgoing = crate::ui_cm_interface::alive_outgoing_conn_ids();
                 if !outgoing.is_empty() {
                     v["outgoing_conns"] = json!(outgoing);
+                }
+
+                // VegaConnect: подпись heartbeat. account-api сверяет её с
+                // device_keys и только тогда считает лимит сессий подписки.
+                // ts ограничен окном свежести на сервере (±5 минут).
+                let ts = (hbb_common::get_time() / 1000).to_string();
+                if let Some(sk) = sign::SecretKey::from_slice(&Config::get_key_pair().0) {
+                    let signature =
+                        sign::sign_detached(&heartbeat_signed_msg(&id, &ts, &outgoing), &sk);
+                    v["ts"] = json!(ts);
+                    v["signature"] = json!(crate::encode64(signature.to_bytes()));
                 }
 
                 let modified_at = LocalConfig::get_option("strategy_timestamp").parse::<i64>().unwrap_or(0);
@@ -423,6 +439,64 @@ fn switch_grant_signed_msg(id: &str, switch_code_verifier: &str, timestamp: &str
     msg
 }
 
+/// Байты для ed25519-подписи heartbeat (billing enforcement).
+///
+/// Формат обязан совпадать с сервером — account_api/enforcement.py::canonical_msg:
+/// `"heartbeat" + \0 + peer_id + \0 + ts + \0 + json(outgoing_conns)`,
+/// где JSON-список без пробелов, например `[123,456]`. Пустой список — `[]`.
+fn heartbeat_signed_msg(peer_id: &str, ts: &str, outgoing_conns: &[i32]) -> Vec<u8> {
+    let conns_json = serde_json::to_string(outgoing_conns).unwrap_or_else(|_| "[]".to_owned());
+    let mut msg = Vec::with_capacity(9 + 1 + peer_id.len() + 1 + ts.len() + 1 + conns_json.len());
+    msg.extend_from_slice(b"heartbeat\0");
+    msg.extend_from_slice(peer_id.as_bytes());
+    msg.push(0);
+    msg.extend_from_slice(ts.as_bytes());
+    msg.push(0);
+    msg.extend_from_slice(conns_json.as_bytes());
+    msg
+}
+
+/// VegaConnect: сообщает account-api публичный ключ устройства, чтобы сервер
+/// мог проверять подпись heartbeat и применять лимит сессий по подписке.
+///
+/// Идемпотентно: сервер делает upsert по peer_id. Маркер включает начало
+/// access_token, поэтому после входа в другой аккаунт регистрация повторится.
+async fn register_device_pk_if_needed(api_server: &str, id: &str) {
+    if api_server.is_empty() || crate::is_public(api_server) {
+        return;
+    }
+    let token = LocalConfig::get_option("access_token");
+    if token.is_empty() {
+        return;
+    }
+    let kp = Config::get_key_pair();
+    if kp.1.is_empty() {
+        return;
+    }
+    let pk_b64 = crate::encode64(kp.1.clone());
+    let token_prefix: String = token.chars().take(16).collect();
+    let marker = format!("{id}:{pk_b64}:{token_prefix}");
+    if LocalConfig::get_option("device_pk_registered") == marker {
+        return;
+    }
+    let url = format!("{}/api/device/register-pk", api_server);
+    let body = json!({"id": id, "pk_b64": pk_b64}).to_string();
+    let header = format!("Authorization: Bearer {token}");
+    match crate::post_request(url, body, &header).await {
+        Ok(_) => {
+            LocalConfig::set_option("device_pk_registered".to_owned(), marker);
+            log::info!("billing: device public key registered");
+        }
+        Err(err) => {
+            hbb_common::throttled_log!(
+                API_LOG_INTERVAL,
+                warn,
+                "billing: register device key failed: {err:?}"
+            );
+        }
+    }
+}
+
 #[cfg(all(
     test,
     feature = "flutter",
@@ -455,5 +529,30 @@ mod tests {
         ]
         .concat();
         assert_eq!(switch_grant_signed_msg("id1", "c1", "1700000000"), expected);
+    }
+
+    #[test]
+    fn test_heartbeat_signed_msg_layout() {
+        // Контракт с сервером: account_api/enforcement.py::canonical_msg.
+        let expected: Vec<u8> = [
+            &b"heartbeat\0"[..],
+            b"123",
+            b"\0",
+            b"1700000000",
+            b"\0",
+            b"[7,42]",
+        ]
+        .concat();
+        assert_eq!(super::heartbeat_signed_msg("123", "1700000000", &[7, 42]), expected);
+        let empty: Vec<u8> = [
+            &b"heartbeat\0"[..],
+            b"123",
+            b"\0",
+            b"1700000000",
+            b"\0",
+            b"[]",
+        ]
+        .concat();
+        assert_eq!(super::heartbeat_signed_msg("123", "1700000000", &[]), empty);
     }
 }
