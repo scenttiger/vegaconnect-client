@@ -2058,6 +2058,35 @@ pub mod sessions {
         out
     }
 
+    /// Показывает тост в окне сессии (используется лимитом подписки, чтобы
+    /// разрыв соединения не выглядел случайным сбоем).
+    pub fn notify_session(session_id: SessionID, text: &str) {
+        let evt = serde_json::json!({
+            "name": "toast",
+            "type": "info",
+            "text": text,
+            "dur_msec": 5000,
+        })
+        .to_string();
+        for ((_peer_id, conn_type), session) in SESSIONS.read().unwrap().iter() {
+            if *conn_type != ConnType::DEFAULT_CONN {
+                continue;
+            }
+            if let Some(handler) = session
+                .ui_handler
+                .session_handlers
+                .read()
+                .unwrap()
+                .get(&session_id)
+            {
+                if let Some(stream) = &handler.event_stream {
+                    stream.add(EventToUI::Event(evt.clone()));
+                }
+                return;
+            }
+        }
+    }
+
     /// Закрывает сессии, которые сервер попросил разорвать по лимиту подписки.
     ///
     /// Важен порядок: сначала отправляем в UI событие "close" (по нему

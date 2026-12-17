@@ -295,20 +295,42 @@ async fn start_hbbs_sync_async() {
                             config::Status::set("sysinfo_hash", "".to_owned());
                             log::info!("sysinfo required to forcely update");
                         }
+                        let billing_note = rsp.remove("billing").and_then(|v| {
+                            let plan = v.get("plan")?.as_str()?.to_owned();
+                            let limit = v.get("limit").and_then(|x| x.as_u64());
+                            Some((plan, limit))
+                        });
                         if let Some(conns)  = rsp.remove("disconnect") {
                                 // billing: сервер возвращает Uuid исходящих
-                                // сессий сверх лимита подписки — закрываем их.
+                                // сессий сверх лимита подписки — предупреждаем
+                                // и закрываем их.
                                 #[cfg(feature = "flutter")]
                                 if let Ok(ids) = serde_json::from_value::<Vec<String>>(conns.clone()) {
-                                    log::info!(
-                                        "billing: closing {} session(s) over plan limit",
-                                        ids.len()
-                                    );
-                                    // session_close -> ipc::update_controlling_session_count,
-                                    // у которой #[tokio::main]: вызов внутри runtime
-                                    // паникует ("Cannot start a runtime from within
-                                    // a runtime"), поэтому закрываем в отдельном потоке.
+                                    let text = match (&billing_note, ids.len()) {
+                                        (Some((plan, Some(limit))), n) => format!(
+                                            "Тариф {}: не более {} одновременных подключений. \
+                                             Лишние сессии ({}) будут закрыты.",
+                                            plan_title(plan), limit, n),
+                                        (Some((plan, None)), n) => format!(
+                                            "Тариф {}: превышен лимит подключений. \
+                                             Лишние сессии ({}) будут закрыты.",
+                                            plan_title(plan), n),
+                                        (None, n) => format!(
+                                            "Превышен лимит одновременных подключений: \
+                                             закрывается {}.",
+                                            n),
+                                    };
+                                    log::info!("billing: {}", text);
+                                    for raw in &ids {
+                                        if let Ok(id) = uuid::Uuid::parse_str(raw) {
+                                            crate::flutter::sessions::notify_session(id, &text);
+                                        }
+                                    }
+                                    // Даём время прочитать сообщение, затем
+                                    // закрываем в отдельном потоке (session_close
+                                    // нельзя вызывать внутри tokio-runtime).
                                     std::thread::spawn(move || {
+                                        std::thread::sleep(std::time::Duration::from_secs(5));
                                         crate::flutter::sessions::close_sessions(&ids);
                                     });
                                 }
@@ -470,6 +492,16 @@ fn switch_grant_signed_msg(id: &str, switch_code_verifier: &str, timestamp: &str
     msg
 }
 
+fn plan_title(code: &str) -> &str {
+    match code {
+        "vega" => "Vega",
+        "alfa" => "Alfa",
+        "sirius" => "Sirius",
+        "internal" => "Internal",
+        other => other,
+    }
+}
+
 /// Байты для ed25519-подписи heartbeat (billing enforcement).
 ///
 /// Формат обязан совпадать с сервером — account_api/enforcement.py::canonical_msg:
@@ -485,6 +517,46 @@ fn heartbeat_signed_msg(peer_id: &str, ts: &str, outgoing_conns: &[String]) -> V
     msg.push(0);
     msg.extend_from_slice(conns_json.as_bytes());
     msg
+}
+
+/// Забирает с сервера тариф аккаунта и запоминает, доступна ли адресная
+/// книга: на Vega она отключена, и UI прячет соответствующие вкладки.
+async fn refresh_account_plan(api_server: &str, token: &str) {
+    let url = format!("{}/api/currentUser", api_server);
+    let header = format!("Authorization: Bearer {token}");
+    match crate::post_request(url, "{}".to_owned(), &header).await {
+        Ok(body) => {
+            let Ok(v) = serde_json::from_str::<Value>(&body) else {
+                return;
+            };
+            if let Some(ab) = v.get("address_book").and_then(|x| x.as_bool()) {
+                LocalConfig::set_option(
+                    "account_address_book".to_owned(),
+                    if ab { "1" } else { "0" }.to_owned(),
+                );
+            }
+            if let Some(plan) = v.get("plan").and_then(|x| x.as_str()) {
+                LocalConfig::set_option("account_plan".to_owned(), plan.to_owned());
+            }
+            if let Some(limit) = v.get("session_limit") {
+                LocalConfig::set_option(
+                    "account_session_limit".to_owned(),
+                    if limit.is_null() {
+                        "0".to_owned() // 0 — безлимит
+                    } else {
+                        limit.to_string()
+                    },
+                );
+            }
+        }
+        Err(err) => {
+            hbb_common::throttled_log!(
+                API_LOG_INTERVAL,
+                warn,
+                "billing: refresh account plan failed: {err:?}"
+            );
+        }
+    }
 }
 
 /// VegaConnect: сообщает account-api публичный ключ устройства, чтобы сервер
@@ -517,6 +589,9 @@ async fn register_device_pk_if_needed(api_server: &str, id: &str) {
         Ok(_) => {
             LocalConfig::set_option("device_pk_registered".to_owned(), marker);
             log::info!("billing: device public key registered");
+            // Тот же токен подходит для чтения тарифа: от него зависит,
+            // показывать ли адресную книгу.
+            refresh_account_plan(api_server, &token).await;
         }
         Err(err) => {
             hbb_common::throttled_log!(
