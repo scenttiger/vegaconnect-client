@@ -304,7 +304,13 @@ async fn start_hbbs_sync_async() {
                                         "billing: closing {} session(s) over plan limit",
                                         ids.len()
                                     );
-                                    crate::flutter::sessions::close_sessions(&ids);
+                                    // session_close -> ipc::update_controlling_session_count,
+                                    // у которой #[tokio::main]: вызов внутри runtime
+                                    // паникует ("Cannot start a runtime from within
+                                    // a runtime"), поэтому закрываем в отдельном потоке.
+                                    std::thread::spawn(move || {
+                                        crate::flutter::sessions::close_sessions(&ids);
+                                    });
                                 }
                                 // Старый канал: входящие соединения (i32).
                                 if let Ok(conns) = serde_json::from_value::<Vec<i32>>(conns) {
