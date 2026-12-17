@@ -2059,11 +2059,20 @@ pub mod sessions {
     }
 
     /// Закрывает сессии, которые сервер попросил разорвать по лимиту подписки.
+    ///
+    /// Важен порядок: сначала отправляем в UI событие "close" (по нему
+    /// model.dart закрывает окно), и только потом session_close — он
+    /// первым делом удаляет обработчик сессии, после чего событие уже
+    /// некуда отправить.
     pub fn close_sessions(ids: &[String]) {
         for raw in ids {
-            if let Ok(id) = uuid::Uuid::parse_str(raw) {
-                crate::flutter_ffi::session_close(id);
+            let Ok(id) = uuid::Uuid::parse_str(raw) else {
+                continue;
+            };
+            if let Some(session) = get_session_by_session_id(&id) {
+                session.close_event_stream(id);
             }
+            crate::flutter_ffi::session_close(id);
         }
     }
 
