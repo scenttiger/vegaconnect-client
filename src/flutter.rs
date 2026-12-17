@@ -2033,6 +2033,40 @@ pub mod sessions {
             .unwrap_or(0)
     }
 
+    /// Активные исходящие рабочие сессии — то, что считает лимит подписки.
+    ///
+    /// Возвращаем идентификаторы сессий (Uuid), а не peer_id: один и тот же
+    /// компьютер можно открыть в нескольких окнах, и лимит считает именно
+    /// одновременные подключения. Файловые передачи, камера и туннели портов
+    /// не считаются — как и в старом фильтре alive_outgoing_conn_ids.
+    pub fn alive_outgoing_session_ids() -> Vec<SessionID> {
+        let mut out = Vec::new();
+        for ((_peer_id, conn_type), session) in SESSIONS.read().unwrap().iter() {
+            if *conn_type != ConnType::DEFAULT_CONN {
+                continue;
+            }
+            out.extend(
+                session
+                    .ui_handler
+                    .session_handlers
+                    .read()
+                    .unwrap()
+                    .keys()
+                    .copied(),
+            );
+        }
+        out
+    }
+
+    /// Закрывает сессии, которые сервер попросил разорвать по лимиту подписки.
+    pub fn close_sessions(ids: &[String]) {
+        for raw in ids {
+            if let Ok(id) = uuid::Uuid::parse_str(raw) {
+                crate::flutter_ffi::session_close(id);
+            }
+        }
+    }
+
     #[inline]
     pub fn get_peer_id_by_session_id(id: &SessionID, conn_type: ConnType) -> Option<String> {
         SESSIONS

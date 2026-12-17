@@ -252,7 +252,21 @@ async fn start_hbbs_sync_async() {
                 // превышении возвращает `disconnect: [id...]`, который ниже
                 // обрабатывается тем же механизмом, что и для `conns`.
                 // См. ui_cm_interface::alive_outgoing_conn_ids.
-                let outgoing = crate::ui_cm_interface::alive_outgoing_conn_ids();
+                // VegaConnect: считаем исходящие сессии. У Flutter-клиента они
+                // живут в crate::flutter::sessions (ключ — Uuid сессии), а
+                // старый alive_outgoing_conn_ids() смотрел в CLIENTS, где
+                // регистрируются только входящие, поэтому всегда был пуст.
+                #[cfg(feature = "flutter")]
+                let outgoing: Vec<String> =
+                    crate::flutter::sessions::alive_outgoing_session_ids()
+                        .iter()
+                        .map(|id| id.to_string())
+                        .collect();
+                #[cfg(not(feature = "flutter"))]
+                let outgoing: Vec<String> = crate::ui_cm_interface::alive_outgoing_conn_ids()
+                    .iter()
+                    .map(|id| id.to_string())
+                    .collect();
                 if !outgoing.is_empty() {
                     v["outgoing_conns"] = json!(outgoing);
                 }
@@ -282,6 +296,17 @@ async fn start_hbbs_sync_async() {
                             log::info!("sysinfo required to forcely update");
                         }
                         if let Some(conns)  = rsp.remove("disconnect") {
+                                // billing: сервер возвращает Uuid исходящих
+                                // сессий сверх лимита подписки — закрываем их.
+                                #[cfg(feature = "flutter")]
+                                if let Ok(ids) = serde_json::from_value::<Vec<String>>(conns.clone()) {
+                                    log::info!(
+                                        "billing: closing {} session(s) over plan limit",
+                                        ids.len()
+                                    );
+                                    crate::flutter::sessions::close_sessions(&ids);
+                                }
+                                // Старый канал: входящие соединения (i32).
                                 if let Ok(conns) = serde_json::from_value::<Vec<i32>>(conns) {
                                     SENDER.lock().unwrap().send(conns).ok();
                                 }
@@ -443,8 +468,8 @@ fn switch_grant_signed_msg(id: &str, switch_code_verifier: &str, timestamp: &str
 ///
 /// Формат обязан совпадать с сервером — account_api/enforcement.py::canonical_msg:
 /// `"heartbeat" + \0 + peer_id + \0 + ts + \0 + json(outgoing_conns)`,
-/// где JSON-список без пробелов, например `[123,456]`. Пустой список — `[]`.
-fn heartbeat_signed_msg(peer_id: &str, ts: &str, outgoing_conns: &[i32]) -> Vec<u8> {
+/// где JSON-список без пробелов, например `["uuid-1","uuid-2"]`. Пустой — `[]`.
+fn heartbeat_signed_msg(peer_id: &str, ts: &str, outgoing_conns: &[String]) -> Vec<u8> {
     let conns_json = serde_json::to_string(outgoing_conns).unwrap_or_else(|_| "[]".to_owned());
     let mut msg = Vec::with_capacity(9 + 1 + peer_id.len() + 1 + ts.len() + 1 + conns_json.len());
     msg.extend_from_slice(b"heartbeat\0");
@@ -539,17 +564,18 @@ mod tests {
 mod billing_signature_tests {
     #[test]
     fn heartbeat_signed_msg_matches_server_contract() {
+        let ids = vec!["a".to_owned(), "b".to_owned()];
         let expected: Vec<u8> = [
             &b"heartbeat\0"[..],
             b"123",
             b"\0",
             b"1700000000",
             b"\0",
-            b"[7,42]",
+            b"[\"a\",\"b\"]",
         ]
         .concat();
         assert_eq!(
-            super::heartbeat_signed_msg("123", "1700000000", &[7, 42]),
+            super::heartbeat_signed_msg("123", "1700000000", &ids),
             expected
         );
         let empty: Vec<u8> = [
