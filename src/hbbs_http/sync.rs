@@ -110,11 +110,11 @@ async fn start_hbbs_sync_async() {
                 // устройства известен account-api — иначе сервер не сможет
                 // проверить подпись и лимит сессий останется выключенным.
                 register_device_pk_if_needed(&crate::ui_interface::get_api_server(), &id).await;
-                // Раз в 5 минут обновляем тариф: смена плана админом должна
+                // Раз в минуту обновляем тариф: смена плана админом должна
                 // доезжать до клиента без перезапуска (от неё зависит, видна
                 // ли адресная книга и какой лимит показывать).
                 if last_plan_refresh
-                    .map(|t| t.elapsed() >= Duration::from_secs(300))
+                    .map(|t| t.elapsed() >= Duration::from_secs(60))
                     .unwrap_or(true)
                 {
                     let token = LocalConfig::get_option("access_token");
