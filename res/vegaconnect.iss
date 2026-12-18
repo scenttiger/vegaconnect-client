@@ -56,7 +56,7 @@ Source: "cleanup-vegaconnect.bat"; DestDir: "{app}"; Flags: ignoreversion
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"
 Name: "{group}\{cm:UninstallProgram,{#AppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
-Name: "{userstartup}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: autostart
+Name: "{commonstartup}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: autostart
 
 [Run]
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
@@ -111,7 +111,7 @@ begin
   begin
     SrcBat := ExpandConstant('{app}\cleanup-vegaconnect.bat');
     if FileExists(SrcBat) then
-      FileCopy(SrcBat, TmpBat, False);
+      CopyFile(SrcBat, TmpBat, False);
   end
   else if CurUninstallStep = usPostUninstall then
   begin
