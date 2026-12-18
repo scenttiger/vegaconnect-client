@@ -1,4 +1,5 @@
 import 'dart:ui' as ui;
+import 'dart:async';
 
 import 'package:bot_toast/bot_toast.dart';
 import 'package:flutter/material.dart';
@@ -43,47 +44,65 @@ EdgeInsets? _menuPadding() {
 
 class _PeerTabPageState extends State<PeerTabPage>
     with SingleTickerProviderStateMixin {
-  late final List<_TabEntry> entries = _buildEntries();
-
-  List<_TabEntry> _buildEntries() {
-    // На тарифе Vega серверная адресная книга отключена — Rust сохраняет
-    // признак в account_address_book после запроса /api/currentUser.
-    final abEnabled =
-        bind.mainGetLocalOption(key: 'account_address_book') != '0';
-    final list = <_TabEntry>[
-      _TabEntry(RecentPeersView(
-        menuPadding: _menuPadding(),
-      )),
-      _TabEntry(FavoritePeersView(
-        menuPadding: _menuPadding(),
-      )),
-      _TabEntry(DiscoveredPeersView(
-        menuPadding: _menuPadding(),
-      )),
-    ];
-    if (abEnabled) {
-      list.add(_TabEntry(
-          AddressBook(
-            menuPadding: _menuPadding(),
-          ),
-          ({dynamic hint}) => gFFI.abModel.pullAb(
-              force: hint == null ? ForcePullAb.listAndCurrent : null,
-              quiet: false)));
-      list.add(_TabEntry(
-        MyGroup(
+  final List<_TabEntry> entries = [
+    _TabEntry(RecentPeersView(
+      menuPadding: _menuPadding(),
+    )),
+    _TabEntry(FavoritePeersView(
+      menuPadding: _menuPadding(),
+    )),
+    _TabEntry(DiscoveredPeersView(
+      menuPadding: _menuPadding(),
+    )),
+    _TabEntry(
+        AddressBook(
           menuPadding: _menuPadding(),
         ),
-        ({dynamic hint}) => gFFI.groupModel.pull(force: hint == null),
-      ));
-    }
-    return list;
-  }
+        ({dynamic hint}) => gFFI.abModel.pullAb(
+            force: hint == null ? ForcePullAb.listAndCurrent : null,
+            quiet: false)),
+    _TabEntry(
+      MyGroup(
+        menuPadding: _menuPadding(),
+      ),
+      ({dynamic hint}) => gFFI.groupModel.pull(force: hint == null),
+    ),
+  ];
   RelativeRect? mobileTabContextMenuPos;
 
   final isOptVisiableFixed = isOptionFixed(kOptionPeerTabVisible);
 
   _PeerTabPageState() {
     _loadLocalOptions();
+  }
+
+  Timer? _planTimer;
+  String _abFlag = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _abFlag = bind.mainGetLocalOption(key: 'account_address_book');
+    // Тариф приходит с сервера уже после старта клиента: при его смене
+    // перерисовываем бар вкладок, не перезапуская приложение.
+    _planTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      final flag = bind.mainGetLocalOption(key: 'account_address_book');
+      if (flag == _abFlag) return;
+      _abFlag = flag;
+      if (!mounted) return;
+      setState(() {});
+      final model = gFFI.peerTabModel;
+      final visible = model.visibleEnabledOrderedIndexs;
+      if (visible.isNotEmpty && !visible.contains(model.currentTab)) {
+        model.setCurrentTab(visible.first);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _planTimer?.cancel();
+    super.dispose();
   }
 
   void _loadLocalOptions() {

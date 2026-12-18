@@ -93,6 +93,7 @@ async fn start_hbbs_sync_async() {
     let mut last_sent: Option<Instant> = None;
     let mut info_uploaded = InfoUploaded::default();
     let mut sysinfo_ver = "".to_owned();
+    let mut last_plan_refresh: Option<Instant> = None;
     loop {
         tokio::select! {
             _ = interval.tick() => {
@@ -109,6 +110,23 @@ async fn start_hbbs_sync_async() {
                 // устройства известен account-api — иначе сервер не сможет
                 // проверить подпись и лимит сессий останется выключенным.
                 register_device_pk_if_needed(&crate::ui_interface::get_api_server(), &id).await;
+                // Раз в 5 минут обновляем тариф: смена плана админом должна
+                // доезжать до клиента без перезапуска (от неё зависит, видна
+                // ли адресная книга и какой лимит показывать).
+                if last_plan_refresh
+                    .map(|t| t.elapsed() >= Duration::from_secs(300))
+                    .unwrap_or(true)
+                {
+                    let token = LocalConfig::get_option("access_token");
+                    let api_server = crate::ui_interface::get_api_server();
+                    if !token.is_empty()
+                        && !api_server.is_empty()
+                        && !crate::is_public(&api_server)
+                    {
+                        refresh_account_plan(&api_server, &token).await;
+                        last_plan_refresh = Some(Instant::now());
+                    }
+                }
                 let conns = Connection::alive_conns();
                 if info_uploaded.uploaded && (url != info_uploaded.url || id != info_uploaded.id) {
                     info_uploaded.uploaded = false;

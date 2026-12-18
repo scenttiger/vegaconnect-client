@@ -2521,6 +2521,10 @@ pub fn is_disable_settings() -> SyncReturn<bool> {
 }
 
 pub fn is_disable_ab() -> SyncReturn<bool> {
+    // Тариф без серверной книги (Vega): прячем вкладку «Адресная книга».
+    if LocalConfig::get_option("account_address_book") == "0" {
+        return SyncReturn(true);
+    }
     SyncReturn(config::is_disable_ab())
 }
 
@@ -2529,7 +2533,11 @@ pub fn is_disable_account() -> SyncReturn<bool> {
 }
 
 pub fn is_disable_group_panel() -> SyncReturn<bool> {
-    SyncReturn(LocalConfig::get_option("disable-group-panel") == "Y")
+    // Группы — часть серверной книги, поэтому на Vega они тоже недоступны.
+    SyncReturn(
+        LocalConfig::get_option("account_address_book") == "0"
+            || LocalConfig::get_option("disable-group-panel") == "Y",
+    )
 }
 
 // windows only

@@ -37,13 +37,15 @@ class PeerTabModel with ChangeNotifier {
     IconFont.addressBook,
     IconFont.deviceGroupFill,
   ];
-  List<bool> isEnabled = List.from([
-    true,
-    true,
-    !isWeb && bind.mainGetLocalOption(key: "disable-discovery-panel") != "Y",
-    !(bind.isDisableAb() || bind.isDisableAccount()),
-    !(bind.isDisableGroupPanel() || bind.isDisableAccount()),
-  ]);
+  // Вычисляется при каждом обращении: от тарифа зависит, показывать ли
+  // вкладки книги и групп (Vega — без серверной книги).
+  List<bool> get isEnabled => [
+        true,
+        true,
+        !isWeb && bind.mainGetLocalOption(key: "disable-discovery-panel") != "Y",
+        !(bind.isDisableAb() || bind.isDisableAccount()),
+        !(bind.isDisableGroupPanel() || bind.isDisableAccount()),
+      ];
   final List<bool> _isVisible = List.filled(maxTabCount, true, growable: false);
   List<bool> get isVisibleEnabled => () {
         final list = _isVisible.toList();
