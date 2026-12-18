@@ -4,7 +4,7 @@
 ; Encoding: UTF-8 with BOM (required for Cyrillic in [Tasks]/[Messages]).
 
 #define AppName "VegaConnect"
-#define AppVersion "1.5.0"
+#define AppVersion "1.6.0"
 #define AppPublisher "Vega IT"
 #define AppURL "https://connect.vega-it.ru"
 #define AppExeName "vegaconnect.exe"
