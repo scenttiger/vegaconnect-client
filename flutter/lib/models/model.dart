@@ -4020,6 +4020,11 @@ enum ConnType {
   terminal
 }
 
+/// Колбэки закрытия сессии по peer id. Rust присылает в поток событие
+/// "close" (например, когда сервер снял сессию по лимиту подписки), модель
+/// помечает FFI.closed, а UI-страница закрывает свою вкладку.
+final Map<String, void Function()> sessionCloseCallbacks = {};
+
 /// Flutter state manager and data communication with the Rust core.
 class FFI {
   var id = '';
@@ -4262,6 +4267,8 @@ class FFI {
           if (message.field0 == "close") {
             closed = true;
             debugPrint('Exit session event loop');
+            // Сообщаем UI: сервер закрыл сессию (например, лимит подписки).
+            sessionCloseCallbacks.remove(id)?.call();
             return;
           }
 

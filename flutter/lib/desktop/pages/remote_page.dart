@@ -148,6 +148,15 @@ class _RemotePageState extends State<RemotePage>
   void initState() {
     super.initState();
     _ffi = FFI(widget.sessionId);
+    // Сервер может закрыть сессию по лимиту подписки: Rust присылает "close",
+    // модель вызывает этот колбэк, вкладка закрывается.
+    sessionCloseCallbacks[widget.id] = () {
+      try {
+        widget.tabController?.closeBy(widget.id);
+      } catch (e) {
+        debugPrint('closeBy on session close failed: $e');
+      }
+    };
     if (isMacOS) {
       // SchedulerBinding.instance.lifecycleState is null in the first connection in a new window.
       _macOSLifecycleState = SchedulerBinding.instance.lifecycleState;
@@ -637,6 +646,7 @@ class _RemotePageState extends State<RemotePage>
   @override
   Future<void> dispose() async {
     final closeSession = closeSessionOnDispose.remove(widget.id) ?? true;
+    sessionCloseCallbacks.remove(widget.id);
 
     // https://github.com/flutter/flutter/issues/64935
     if (isMacOS) {
