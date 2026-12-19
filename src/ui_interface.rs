@@ -567,9 +567,45 @@ pub fn is_installed_lower_version() -> bool {
     return false;
     #[cfg(windows)]
     {
-        let b = crate::platform::windows::get_reg("BuildDate");
-        return crate::BUILD_DATE.cmp(&b).is_gt();
+        use crate::platform::windows::get_reg;
+        // Inno Setup (наш установщик) пишет DisplayVersion, но не BuildDate,
+        // поэтому сравнение по дате давало вечный баннер «установлена более
+        // ранняя версия». Сравниваем версии; дата осталась как запасной путь
+        // для установок, сделанных самим клиентом (RustDesk пишет BuildDate).
+        let mut installed = get_reg("Version");
+        if installed.trim().is_empty() {
+            installed = get_reg("DisplayVersion");
+        }
+        if !installed.trim().is_empty() {
+            return version_is_older(installed.trim(), crate::VERSION.trim());
+        }
+        let b = get_reg("BuildDate");
+        !b.trim().is_empty() && crate::BUILD_DATE.cmp(&b).is_gt()
     }
+}
+
+/// Сравнение вида «1.5.0» < «1.6.0»; всё нецифровое считается разделителем.
+#[cfg(windows)]
+fn version_is_older(installed: &str, current: &str) -> bool {
+    fn parts(value: &str) -> Vec<u64> {
+        value
+            .split(|c: char| !c.is_ascii_digit())
+            .filter(|part| !part.is_empty())
+            .map(|part| part.parse().unwrap_or(0))
+            .collect()
+    }
+    let (a, b) = (parts(installed), parts(current));
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    for index in 0..a.len().max(b.len()) {
+        let left = a.get(index).copied().unwrap_or(0);
+        let right = b.get(index).copied().unwrap_or(0);
+        if left != right {
+            return left < right;
+        }
+    }
+    false
 }
 
 #[inline]

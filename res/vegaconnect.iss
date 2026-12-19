@@ -4,7 +4,7 @@
 ; Encoding: UTF-8 with BOM (required for Cyrillic in [Tasks]/[Messages]).
 
 #define AppName "VegaConnect"
-#define AppVersion "1.6.0"
+#define AppVersion "1.6.1"
 #define AppPublisher "Vega IT"
 #define AppURL "https://connect.vega-it.ru"
 #define AppExeName "vegaconnect.exe"
@@ -33,6 +33,10 @@ WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
+; Клиент держит openGL/DLL-файлы, поэтому Inno должен закрыть процессы до копирования.
+CloseApplications=force
+RestartApplications=no
+CloseApplicationsFilter=*.exe,*.dll
 UninstallDisplayIcon={app}\{#AppExeName}
 UninstallDisplayName={#AppName} {#AppVersion}
 
@@ -72,6 +76,7 @@ Type: filesandordirs; Name: "{app}"
 ; путь, и пользователю показывается кнопка "Установить" (которая дополнительно
 ; создаёт .lnk, минуя наш installer).
 Root: HKLM; Subkey: "Software\{#AppName}"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "Software\{#AppName}"; ValueType: string; ValueName: "Version"; ValueData: "{#AppVersion}"; Flags: uninsdeletekey
 Root: HKLM; Subkey: "Software\{#AppName}\InstallState\{#AppName}"; ValueType: string; ValueName: "InstallLocation"; ValueData: "{app}"; Flags: uninsdeletekey
 Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Uninstall\{#AppName}"; ValueType: string; ValueName: "InstallLocation"; ValueData: "{app}"; Flags: uninsdeletekey
 Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Uninstall\{#AppName}"; ValueType: string; ValueName: "DisplayName"; ValueData: "{#AppName}"; Flags: uninsdeletekey
@@ -80,6 +85,25 @@ Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Uninstall\{#AppNa
 Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Uninstall\{#AppName}"; ValueType: string; ValueName: "DisplayIcon"; ValueData: "{app}\{#AppExeName}"; Flags: uninsdeletekey
 Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Uninstall\{#AppName}"; ValueType: string; ValueName: "UninstallString"; ValueData: """{uninstallexe}"""; Flags: uninsdeletekey
 [Code]
+{ Закрываем клиент перед копированием файлов: иначе Windows держит
+  desktop_drop_plugin.dll и другие библиотеки, и Inno падает с
+  "DeleteFile: failed; code 5. Access is denied". CloseApplications
+  в директивах помогает не всегда: tray-приложение и служба
+  не всегда отвечают Restart Manager. }
+procedure KillClientProcesses();
+var
+  ResultCode: Integer;
+begin
+  Exec('taskkill.exe', '/F /IM {#AppExeName} /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec('taskkill.exe', '/F /IM vegaconnect-service.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssInstall then
+    KillClientProcesses();
+end;
+
 { VegaConnect: после штатного удаления Inno Setup запускаем cleanup-vegaconnect.bat
   в --silent режиме. Скрипт добивает то, о чём Inno не знает:
     - старые папки %APPDATA%\RustDesk, %LOCALAPPDATA%\RustDesk, Program Files\RustDesk;
